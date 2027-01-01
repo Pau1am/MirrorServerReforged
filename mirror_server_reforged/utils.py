@@ -8,7 +8,10 @@ import os
 import socket
 import struct
 
-import javaproperties
+try:
+    import javaproperties
+except ImportError:
+    javaproperties = None
 
 from mcdreforged.api.utils import Serializable
 
@@ -69,17 +72,39 @@ class MirrorServerProperties(Serializable):
     @property
     def host(self):
         """The address to probe: server-ip when usable, else the loopback address."""
-        if self.server_ip in ("", "0.0.0.0"):
+        if self.server_ip in ("", "0.0.0.0", "::"):
             return "127.0.0.1"
         return self.server_ip
 
     @property
     def port(self):
-        """server-port as an int, or None when it is missing or not a number."""
+        """server-port as a valid port int, or None when it is missing or invalid."""
         try:
-            return int(self.server_port)
-        except ValueError:
+            value = int(self.server_port)
+        except (TypeError, ValueError):
             return None
+        return value if 1 <= value <= 65535 else None
+
+
+def ParsePropertiesFallback(file):
+    """Minimal key=value fallback used only when javaproperties is not installed."""
+    parsed = {}
+    for line in file:
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("#", "!")):
+            continue
+        sep = -1
+        for i, ch in enumerate(stripped):
+            if ch in ("=", ":"):
+                sep = i
+                break
+        if sep < 0:
+            continue
+        key = stripped[:sep].strip()
+        value = stripped[sep + 1 :].strip()
+        if key:
+            parsed[key] = value
+    return parsed
 
 
 def ReadServerProperties(properties_path):
@@ -88,8 +113,11 @@ def ReadServerProperties(properties_path):
     try:
         # utf-8-sig drops a BOM, which would otherwise end up glued to the first key
         with open(properties_path, "r", encoding="utf-8-sig", errors="replace") as file:
-            parsed = javaproperties.load(file)
-    except (OSError, UnicodeDecodeError):
+            if javaproperties is not None:
+                parsed = javaproperties.load(file)
+            else:
+                parsed = ParsePropertiesFallback(file)
+    except (OSError, UnicodeDecodeError, ValueError):
         return MirrorServerProperties.get_default()
     # server-port -> server_port, so the keys map onto the field names
     raw = {key.replace("-", "_"): value for key, value in parsed.items()}
@@ -135,8 +163,14 @@ def DecodeVarInt(sock):
 # A server answers a status request regardless of the protocol version it carries, so
 # this only bootstraps the first request
 BOOTSTRAP_PROTOCOL_VERSION = 0
+MAX_STATUS_PAYLOAD_BYTES = 1024 * 1024
 
 _protocol_version = None
+
+
+def ResetServerProtocolVersion():
+    global _protocol_version
+    _protocol_version = None
 
 
 def ReadStatusPayload(host, port, protocol_version, timeout=2):
@@ -159,15 +193,15 @@ def ReadStatusPayload(host, port, protocol_version, timeout=2):
             if DecodeVarInt(connection) != 0:  # packet id
                 return None
             length = DecodeVarInt(connection)
-            if length <= 0:
+            if length <= 0 or length > MAX_STATUS_PAYLOAD_BYTES:
                 return None
-            payload = b""
+            payload = bytearray()
             while len(payload) < length:
                 chunk = connection.recv(length - len(payload))
                 if not chunk:
                     return None
-                payload += chunk
-            return payload
+                payload.extend(chunk)
+            return bytes(payload)
     except (OSError, struct.error):
         return None
 

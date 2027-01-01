@@ -24,6 +24,7 @@ from .utils import (
     IsMinecraftServerReady,
     IsTcpPortOpen,
     ReadServerProperties,
+    ResetServerProtocolVersion,
     ToAbsolutePath,
 )
 
@@ -38,7 +39,7 @@ else:
 
 PLUGIN_METADATA = {
     "id": "mirror_server_reforged",
-    "version": "1.0.8-alpha.1",
+    "version": "1.0.8",
     "name": "MirrorServerReforged",
     "description": "A reforged version of [MCDR-Mirror-Server](https://github.com/GamerNoTitle/MCDR-Mirror-Server), which is a plugin for MCDR-Reforged 2.6.0+.",
     "author": "GamerNoTitle",
@@ -119,6 +120,8 @@ help_msg = """{:=^50}
 MCDR = False  # MCDR mode controller
 path = os.getcwd()
 syncFlag = False
+start_lock = threading.Lock()
+starting = False
 # Initalize End
 
 
@@ -137,11 +140,17 @@ class MirrorStopResult(Enum):
 
 
 def CheckOption(name):
-    return config.get("check", {}).get(name, DEFAULT_CHECK_OPTIONS[name])
+    section = config.get("check")
+    if not isinstance(section, dict):
+        return DEFAULT_CHECK_OPTIONS[name]
+    return section.get(name, DEFAULT_CHECK_OPTIONS[name])
 
 
 def IdleOption(name):
-    return config.get("idle_shutdown", {}).get(name, DEFAULT_IDLE_OPTIONS[name])
+    section = config.get("idle_shutdown")
+    if not isinstance(section, dict):
+        return DEFAULT_IDLE_OPTIONS[name]
+    return section.get(name, DEFAULT_IDLE_OPTIONS[name])
 
 
 def FormatDuration(seconds):
@@ -182,12 +191,14 @@ def InitalizeOnFirstRun():
                 os.makedirs(GetMirrorDir())
             except Exception:
                 print("[MirrorServerReforged] Mirror文件夹已存在！")
-            os.makedirs(os.path.join(GetMirrorDir(), "server"))
-            os.chdir(GetMirrorDir())
+            os.makedirs(os.path.join(GetMirrorDir(), "server"), exist_ok=True)
             # Create MCDR dictionary structure
-            os.system("python3 -m mcdreforged init")
-            os.makedirs(os.path.join(GetMirrorDir(), "server", "world"))
-            os.chdir(path)
+            subprocess.run(
+                [sys.executable, "-m", "mcdreforged", "init"],
+                cwd=GetMirrorDir(),
+                check=False,
+            )
+            os.makedirs(os.path.join(GetMirrorDir(), "server", "world"), exist_ok=True)
         else:  # MCDR mode off, turn into legacy mode. Like Vanilla, Bukkit, Waterfalls and so on.
             print(
                 "[MirrorServerReforged] 未检测到MCDR，我们将会按照普通服务器的目录结构创建文件夹"
@@ -206,7 +217,6 @@ def CreateConfig():
     global config
     with open(GetConfigPath(), "w", encoding="utf-8") as f:
         f.write(json.dumps(config, indent=2, separators=(",", ":"), ensure_ascii=False))
-        f.close()
 
 
 def RconInit(host, port, password):
@@ -219,17 +229,31 @@ def LoadConfig():
     global config
     with open(GetConfigPath(), "r", encoding="utf-8") as f:
         config = json.load(f)
+    changed = False
     if "source" not in config:
         config["source"] = "./server"
+        changed = True
     if "target" not in config:
         config["target"] = "./Mirror/server"
-    check = config.setdefault("check", {})
+        changed = True
+    if not isinstance(config.get("check"), dict):
+        config["check"] = {}
+        changed = True
+    check = config["check"]
     for name, value in DEFAULT_CHECK_OPTIONS.items():
-        check.setdefault(name, value)
-    idle_shutdown = config.setdefault("idle_shutdown", {})
+        if name not in check:
+            check[name] = value
+            changed = True
+    if not isinstance(config.get("idle_shutdown"), dict):
+        config["idle_shutdown"] = {}
+        changed = True
+    idle_shutdown = config["idle_shutdown"]
     for name, value in DEFAULT_IDLE_OPTIONS.items():
-        idle_shutdown.setdefault(name, value)
-    CreateConfig()
+        if name not in idle_shutdown:
+            idle_shutdown[name] = value
+            changed = True
+    if changed:
+        CreateConfig()
 
 
 def Broadcast(InterFace, message, color=RColor.gold):
@@ -373,6 +397,7 @@ def DropMirrorServerProperties():
     global mirror_properties, mirror_properties_source
     mirror_properties = None
     mirror_properties_source = None
+    ResetServerProtocolVersion()
 
 
 def GetMirrorOnlinePlayers():
@@ -429,7 +454,7 @@ def DescribeMirrorReadyProbes():
     return "，".join(parts)
 
 
-def WaitForMirrorStart(process, timeout=None):
+def WaitForMirrorStart(process, timeout=None, stop_event=None):
     if timeout is None:
         timeout = CheckOption("start_timeout")
     probes = GetMirrorReadyProbes()
@@ -439,6 +464,8 @@ def WaitForMirrorStart(process, timeout=None):
     exited_at = None
     last_alive_at = None
     while time.monotonic() < deadline:
+        if stop_event is not None and stop_event.is_set():
+            return None
         for probe in probes:
             if probe():
                 return MirrorStartResult.READY
@@ -459,16 +486,24 @@ def WaitForMirrorStart(process, timeout=None):
                 reference = exited_at if last_alive_at is None else max(exited_at, last_alive_at)
                 if now - reference >= CheckOption("start_exit_grace"):
                     return MirrorStartResult.EXITED
-        time.sleep(CheckOption("start_interval"))
+        interval = CheckOption("start_interval")
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                return None
+        else:
+            time.sleep(interval)
     return MirrorStartResult.TIMEOUT
 
 
-def NotifyMirrorStart(InterFace, process):
+def NotifyMirrorStart(InterFace, process, stop_event=None):
     InterFace.logger.info(
         "[MirrorServerReforged] 启动检测方式：{}".format(DescribeMirrorReadyProbes())
     )
-    result = WaitForMirrorStart(process)
+    result = WaitForMirrorStart(process, stop_event=stop_event)
+    if result is None:
+        return
     if result is MirrorStartResult.READY:
+        WakeIdleWatcher()
         Broadcast(InterFace, "镜像服已启动完成，现在可以转服了！")
     elif result is MirrorStartResult.EXITED:
         Broadcast(
@@ -492,53 +527,59 @@ def NotifyMirrorStart(InterFace, process):
         )
 
 
-@new_thread("MSR-Start")
-def CommandExecute(InterFace):
+def LaunchMirrorProcess(InterFace):
+    global MirrorProcess
+    MirrorProcess = None
+    mirror_dir = GetMirrorDir()
     try:
-        global MirrorProcess
-        MirrorProcess = None
         if platform == "win32":
             MirrorProcess = subprocess.Popen(
-                config["command"], creationflags=subprocess.CREATE_NEW_CONSOLE
+                config["command"],
+                cwd=mirror_dir,
+                creationflags=subprocess.CREATE_NEW_CONSOLE,
             )
         else:
-            MirrorProcess = subprocess.Popen(config["command"], shell=True)
+            MirrorProcess = subprocess.Popen(
+                config["command"], cwd=mirror_dir, shell=True
+            )
     except Exception as e:
         Broadcast(InterFace, "启动失败！原因为：{}".format(e), RColor.red)
-    os.chdir(path)
+        return None
+    return MirrorProcess
 
 
 @new_thread("MSR-Main")
 def ServerStart(InterFace):
-    # global Started
+    global starting
+    stop_event = idle_stop_event
     try:
-        os.chdir(GetMirrorDir())
-        CommandExecute(InterFace)
-        time.sleep(5)
-        os.chdir(path)
-    except Exception as e:
-        Broadcast(InterFace, "启动失败！原因为：{}".format(e), RColor.red)
-        return
-    NotifyMirrorStart(InterFace, GetMirrorProcess())
+        process = LaunchMirrorProcess(InterFace)
+        if process is None:
+            return
+        NotifyMirrorStart(InterFace, process, stop_event=stop_event)
+    finally:
+        with start_lock:
+            starting = False
 
 
 def Start(server):
-    # global Started
+    global starting
     InterFace = GetInterFace()
-    # if Started:
-    #     server.reply('§b[MirrorServerReforged] §6镜像服正在运行……')
-    # else:
     if syncFlag:
         Broadcast(
             InterFace,
             "镜像服正在进行同步，请在同步完成后再启动镜像服！",
             RColor.light_purple,
         )
-    else:
-        Broadcast(InterFace, "正在启动镜像服，这可能需要一定的时间……")
-        Broadcast(InterFace, "启动完成后，请自行利用BungeeCord的转服或者直连进行转服！")
-        # Started = True
-        ServerStart(InterFace)
+        return
+    with start_lock:
+        if starting:
+            server.reply("§b[MirrorServerReforged] §6镜像服正在启动中，请不要重复启动！")
+            return
+        starting = True
+    Broadcast(InterFace, "正在启动镜像服，这可能需要一定的时间……")
+    Broadcast(InterFace, "启动完成后，请自行利用BungeeCord的转服或者直连进行转服！")
+    ServerStart(InterFace)
 
 
 def GetInterFace(*args):
@@ -567,7 +608,7 @@ def GetRunningMirrorProcess():
     return None
 
 
-def WaitForMirrorStop(host, port, process, timeout=None):
+def WaitForMirrorStop(host, port, process, timeout=None, stop_event=None):
     """Wait until the mirror server is fully stopped.
 
     The process handle is used when it is available, otherwise the RCON port.
@@ -576,16 +617,23 @@ def WaitForMirrorStop(host, port, process, timeout=None):
         timeout = CheckOption("stop_timeout")
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
+        if stop_event is not None and stop_event.is_set():
+            return None
         if process is not None:
             if process.poll() is not None:
                 return True
         elif not IsTcpPortOpen(host, port):
             return True
-        time.sleep(CheckOption("stop_interval"))
+        interval = CheckOption("stop_interval")
+        if stop_event is not None:
+            if stop_event.wait(interval):
+                return None
+        else:
+            time.sleep(interval)
     return False
 
 
-def SendMirrorStop():
+def SendMirrorStop(stop_event=None):
     """Ask the mirror server to stop through Rcon, and wait until it is really gone.
 
     Returns a MirrorStopResult together with a message describing a failure, or None.
@@ -616,7 +664,10 @@ def SendMirrorStop():
 
     # Report the timeout value that was really used
     timeout = CheckOption("stop_timeout")
-    if WaitForMirrorStop(host, port, process, timeout):
+    stopped = WaitForMirrorStop(host, port, process, timeout, stop_event=stop_event)
+    if stopped is None:
+        return None, None
+    if stopped:
         return MirrorStopResult.STOPPED, None
     return (
         MirrorStopResult.TIMEOUT,
@@ -626,7 +677,9 @@ def SendMirrorStop():
 
 @new_thread("MSR-Stop")
 def StopMirrorServer(server):
-    result, detail = SendMirrorStop()
+    result, detail = SendMirrorStop(stop_event=idle_stop_event)
+    if result is None:
+        return
     if result is MirrorStopResult.STOPPED:
         server.reply("§b[MirrorServerReforged] §6镜像服已彻底关闭！")
     else:
@@ -650,6 +703,11 @@ def Stop(server):
 # The mirror server is shut down automatically once it has stayed empty for a while. The
 # watchdog thread below owns that state, and `on_unload` is what stops it.
 idle_stop_event = threading.Event()
+idle_wake_event = threading.Event()
+
+
+def WakeIdleWatcher():
+    idle_wake_event.set()
 
 
 def IdleShutdownProblem():
@@ -661,36 +719,47 @@ def IdleShutdownProblem():
     return None
 
 
-def NextIdleCheckDelay(idle_seconds, problem):
+def GetIdleMilestones():
+    """Return normalized (timeout, advance, countdown, notice_at, countdown_at)."""
+    timeout = max(1, int(IdleOption("idle_timeout")))
+    countdown = max(0, int(IdleOption("countdown")))
+    advance = max(0, int(IdleOption("notice_advance")))
+    countdown_at = max(0, timeout - countdown)
+    use_notice = 0 < advance < timeout and advance > countdown
+    notice_at = timeout - advance if use_notice else None
+    return timeout, advance, countdown, notice_at, countdown_at
+
+
+def NextIdleCheckDelay(idle_seconds, problem, noticed=False):
     """How long to wait (in second) before the next online player check.
 
     The checks stay coarse while the shutdown is far away, and get fine once the players
     have been warned about it. The delay never runs past the next milestone, so neither the
     notice nor the countdown is pushed back by a coarse interval.
-
-    Nothing is being counted while the shutdown is off or unusable, and only the config can
-    change then, so a cheap local recheck is enough.
     """
     if problem is not None or not IdleOption("enable"):
         return max(1, IdleOption("near_check_interval"))
-    timeout = IdleOption("idle_timeout")
-    notice_at = timeout - IdleOption("notice_advance")
-    countdown_at = timeout - IdleOption("countdown")
-    if idle_seconds >= notice_at:
-        interval = IdleOption("near_check_interval")
-        milestone = countdown_at
-    else:
+    _, _, _, notice_at, countdown_at = GetIdleMilestones()
+    if notice_at is not None and not noticed and idle_seconds < notice_at:
         interval = IdleOption("check_interval")
         milestone = notice_at
+    else:
+        if notice_at is not None and (noticed or idle_seconds >= notice_at):
+            interval = IdleOption("near_check_interval")
+        else:
+            interval = IdleOption("check_interval")
+        milestone = countdown_at
     remaining = milestone - idle_seconds
     if remaining > 0:
         interval = min(interval, remaining)
     return max(1, interval)
 
 
-def AutoStopMirrorServer(InterFace):
+def AutoStopMirrorServer(InterFace, stop_event=None):
     """Stop the idle mirror server and tell the players how it went."""
-    result, detail = SendMirrorStop()
+    result, detail = SendMirrorStop(stop_event=stop_event)
+    if result is None:
+        return
     if result is MirrorStopResult.STOPPED:
         Broadcast(InterFace, "镜像服长时间无人使用，已自动关闭！")
     else:
@@ -727,7 +796,8 @@ def RunMirrorIdleShutdown(InterFace, stop_event):
     A player showing up during the countdown calls it off: the mirror server keeps
     running, and the watchdog starts the whole idle check over again.
     """
-    for remaining in range(IdleOption("countdown"), 0, -1):
+    countdown = max(0, int(IdleOption("countdown")))
+    for remaining in range(countdown, 0, -1):
         if not CheckMirrorStillEmpty(InterFace):
             return
         Broadcast(InterFace, "镜像服还有{}秒关闭！".format(remaining))
@@ -735,28 +805,27 @@ def RunMirrorIdleShutdown(InterFace, stop_event):
             return
     # A player may have joined during the last broadcast, so look once more before the stop
     if CheckMirrorStillEmpty(InterFace):
-        AutoStopMirrorServer(InterFace)
+        AutoStopMirrorServer(InterFace, stop_event=stop_event)
 
 
 @new_thread("MSR-Idle")
 def WatchMirrorIdle(InterFace):
-    # Bind the event locally: a plugin reload replaces the module level one, and this thread
-    # still has to be stoppable by the `on_unload` of the plugin instance that started it
+    # Bind events locally so a plugin reload cleanly stops the old watchdog thread
     stop_event = idle_stop_event
-    idle_seconds = 0
+    wake_event = idle_wake_event
+    empty_since = None
     noticed = False
     problem = None
-    last_check = time.monotonic()
     # Check first and wait afterwards, so that a setup the idle shutdown cannot work with is
     # reported as soon as the plugin loads instead of a whole interval later
     while not stop_event.is_set():
+        wake_event.clear()
         now = time.monotonic()
-        elapsed = now - last_check
-        last_check = now
+        idle_seconds = 0
 
         if not IdleOption("enable"):
             problem = None
-            idle_seconds = 0
+            empty_since = None
             noticed = False
         else:
             current_problem = IdleShutdownProblem()
@@ -767,30 +836,32 @@ def WatchMirrorIdle(InterFace):
                     )
                 problem = current_problem
             if current_problem is not None:
-                idle_seconds = 0
+                empty_since = None
                 noticed = False
             else:
                 players = GetMirrorOnlinePlayers()
                 if players is None or players > 0:
-                    idle_seconds = 0
+                    empty_since = None
                     noticed = False
                 else:
-                    idle_seconds += elapsed
-                    timeout = IdleOption("idle_timeout")
-                    advance = IdleOption("notice_advance")
-                    if not noticed and idle_seconds >= timeout - advance:
+                    if empty_since is None:
+                        empty_since = now
+                    idle_seconds = now - empty_since
+                    _, advance, _, notice_at, countdown_at = GetIdleMilestones()
+                    if notice_at is not None and not noticed and idle_seconds >= notice_at:
                         noticed = True
                         Broadcast(
                             InterFace, "镜像服还有{}关闭！".format(FormatDuration(advance))
                         )
-                    if idle_seconds >= timeout - IdleOption("countdown"):
+                    if idle_seconds >= countdown_at:
                         RunMirrorIdleShutdown(InterFace, stop_event)
-                        idle_seconds = 0
+                        empty_since = None
                         noticed = False
-                        last_check = time.monotonic()
+                        idle_seconds = 0
 
-        if stop_event.wait(NextIdleCheckDelay(idle_seconds, problem)):
-            break
+        if wake_event.wait(NextIdleCheckDelay(idle_seconds, problem, noticed)):
+            if stop_event.is_set():
+                break
 
 
 def Reload(server):
@@ -808,18 +879,14 @@ def DisplayHelp(server):
 def MCDRInitalize(server):
     if MCDR:
         try:
-            os.chdir(GetMirrorDir())
-            system = sys.platform
-            if system == "win32":
-                # Windows NT Platform
-                os.system("python -m mcdreforged init")
-            else:
-                # Linux/Unix Platform
-                os.system("python3 -m mcdreforged init")
+            subprocess.run(
+                [sys.executable, "-m", "mcdreforged", "init"],
+                cwd=GetMirrorDir(),
+                check=True,
+            )
             server.reply("§b[MirrorServerReforged] §6初始化已完成！")
         except Exception as e:
             server.reply("§b[MirrorServerReforged] §6初始化失败！原因为：{}".format(e))
-        os.chdir(path)
     else:
         server.reply("§b[MirrorServerReforged] §6非MCDR类服务器，无需初始化！")
 
@@ -837,10 +904,11 @@ def ConfigToDo():
         LoadConfig()
     else:
         CreateConfig()
+    WakeIdleWatcher()
 
 
 def on_load(server, prev):
-    global idle_stop_event
+    global idle_stop_event, idle_wake_event
     ConfigToDo()  # Load Config
     InitalizeOnFirstRun()  # Initalize if this is the first run
     # builder = SimpleCommandBuilder()
@@ -865,8 +933,10 @@ def on_load(server, prev):
     # builder.command('!!msr init', Initalize)
     # builder.register(server)
     idle_stop_event = threading.Event()
+    idle_wake_event = threading.Event()
     WatchMirrorIdle(GetInterFace())
 
 
 def on_unload(server):
     idle_stop_event.set()
+    idle_wake_event.set()
