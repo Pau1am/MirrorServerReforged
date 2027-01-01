@@ -8,10 +8,7 @@ import os
 import socket
 import struct
 
-try:
-    import javaproperties
-except ImportError:
-    javaproperties = None
+import javaproperties
 
 from mcdreforged.api.utils import Serializable
 
@@ -86,37 +83,13 @@ class MirrorServerProperties(Serializable):
         return value if 1 <= value <= 65535 else None
 
 
-def ParsePropertiesFallback(file):
-    """Minimal key=value fallback used only when javaproperties is not installed."""
-    parsed = {}
-    for line in file:
-        stripped = line.strip()
-        if not stripped or stripped.startswith(("#", "!")):
-            continue
-        sep = -1
-        for i, ch in enumerate(stripped):
-            if ch in ("=", ":"):
-                sep = i
-                break
-        if sep < 0:
-            continue
-        key = stripped[:sep].strip()
-        value = stripped[sep + 1 :].strip()
-        if key:
-            parsed[key] = value
-    return parsed
-
-
 def ReadServerProperties(properties_path):
     if properties_path is None:
         return MirrorServerProperties.get_default()
     try:
         # utf-8-sig drops a BOM, which would otherwise end up glued to the first key
         with open(properties_path, "r", encoding="utf-8-sig", errors="replace") as file:
-            if javaproperties is not None:
-                parsed = javaproperties.load(file)
-            else:
-                parsed = ParsePropertiesFallback(file)
+            parsed = javaproperties.load(file)
     except (OSError, UnicodeDecodeError, ValueError):
         return MirrorServerProperties.get_default()
     # server-port -> server_port, so the keys map onto the field names
@@ -235,14 +208,6 @@ def GetServerStatus(host, port, timeout=2):
     return status
 
 
-def GetServerProtocolVersion(host, port, timeout=2):
-    status = GetServerStatus(host, port, timeout)
-    if status is None:
-        return None
-    protocol = (status.get("version") or {}).get("protocol")
-    return protocol if isinstance(protocol, int) else None
-
-
 def GetOnlinePlayerCount(host, port, timeout=2):
     """Return the online player count the server reports, or None when it does not answer."""
     status = GetServerStatus(host, port, timeout)
@@ -253,18 +218,21 @@ def GetOnlinePlayerCount(host, port, timeout=2):
 
 
 def IsMinecraftServerReady(host, port, timeout=2):
-    return GetServerProtocolVersion(host, port, timeout) is not None
+    status = GetServerStatus(host, port, timeout)
+    if status is None:
+        return False
+    return isinstance((status.get("version") or {}).get("protocol"), int)
 
 
 def GetPlatformAliases(platform_name):
-    name = (platform_name or "").lower()
+    name = platform_name.lower()
     if name == "win32":
         return ("win32", "windows", "win")
     if name == "darwin":
         return ("darwin", "macos", "mac", "osx")
     if name.startswith("linux"):
         return ("linux",) if name == "linux" else ("linux", name)
-    return (name,) if name else ()
+    return (name,)
 
 
 def _NormalizeCommandEntries(value):
@@ -272,23 +240,14 @@ def _NormalizeCommandEntries(value):
         text = value.strip()
         return [text] if text else []
     if isinstance(value, list):
-        result = []
-        for item in value:
-            if isinstance(item, str):
-                text = item.strip()
-                if text:
-                    result.append(text)
-        return result
+        return [item.strip() for item in value if isinstance(item, str) and item.strip()]
     return []
 
 
 def ResolveLaunchCommands(command_config, platform_name):
     """Resolve config['command'] into an ordered list of launch commands for platform_name."""
     if isinstance(command_config, dict):
-        lowered = {}
-        for key, value in command_config.items():
-            if isinstance(key, str):
-                lowered[key.strip().lower()] = value
+        lowered = {key.strip().lower(): value for key, value in command_config.items()}
         for alias in GetPlatformAliases(platform_name):
             if alias in lowered:
                 entries = _NormalizeCommandEntries(lowered[alias])

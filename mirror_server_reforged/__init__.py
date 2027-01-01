@@ -10,7 +10,7 @@ import time
 from enum import Enum, auto
 
 # MCDR Command & Class
-from mcdreforged.api.command import Literal, SimpleCommandBuilder, Text
+from mcdreforged.api.command import Literal
 from mcdreforged.api.decorator import new_thread
 from mcdreforged.api.rcon import RconConnection
 from mcdreforged.api.rtext import RColor, RText, RTextList
@@ -30,24 +30,14 @@ from .utils import (
     ToAbsolutePath,
 )
 
-# Initalize Start
 platform = sys.platform
-Interface = None
 
 if sys.platform == "win32":
     MCDR_Command = "python -m mcdreforged"
 else:
     MCDR_Command = "python3 -m mcdreforged"
 
-PLUGIN_METADATA = {
-    "id": "mirror_server_reforged",
-    "version": "1.0.8",
-    "name": "MirrorServerReforged",
-    "description": "A reforged version of [MCDR-Mirror-Server](https://github.com/GamerNoTitle/MCDR-Mirror-Server), which is a plugin for MCDR-Reforged 2.6.0+.",
-    "author": "GamerNoTitle",
-    "link": "https://github.com/EMUnion/MirrorServerReforged",
-    "dependencies": {"mcdreforged": ">=2.6.0"},
-}
+PLUGIN_VERSION = "1.0.8"
 
 # Defaults of the mirror server status checks. The values live in the config file so
 # that users can change them; these are only the defaults for a new config file, and for
@@ -104,7 +94,8 @@ config = {
     "idle_shutdown": dict(DEFAULT_IDLE_OPTIONS),
 }
 
-help_msg = """{:=^50}
+def BuildHelpMessage(version=PLUGIN_VERSION):
+    return """{:=^50}
 §b!!msr help §r- §6显示帮助信息
 §b!!msr sync §r- §6同步服务器地图至镜像
 §b!!msr reload §r- §6重载配置文件
@@ -112,21 +103,21 @@ help_msg = """{:=^50}
 §b!!msr stop §r- §6关闭镜像服务器（需要开启Rcon）
 §b!!msr init §r- §6初始化镜像服务器（仅MCDR类服务器可用）
 {:=^50}""".format(
-    " §b[MirrorServerReforged] 帮助信息 §r",
-    " §b[MirrorServerReforged] Version: {} §r".format(PLUGIN_METADATA["version"]),
-)
-# §b!!msr status §r- §6查看镜像服务器状态
+        " §b[MirrorServerReforged] 帮助信息 §r",
+        " §b[MirrorServerReforged] Version: {} §r".format(version),
+    )
 
 
-# Started = False  # Mirror server status
+help_msg = BuildHelpMessage()
+
 MCDR = False  # MCDR mode controller
+MirrorProcess = None
 path = os.getcwd()
 syncFlag = False
 start_lock = threading.Lock()
 starting = False
 LAUNCH_FALLBACK_PROBE = 0.5
 LAUNCH_FALLBACK_POLL = 0.05
-# Initalize End
 
 
 class MirrorStartResult(Enum):
@@ -144,17 +135,19 @@ class MirrorStopResult(Enum):
 
 
 def CheckOption(name):
-    section = config.get("check")
-    if not isinstance(section, dict):
-        return DEFAULT_CHECK_OPTIONS[name]
-    return section.get(name, DEFAULT_CHECK_OPTIONS[name])
+    return config.get("check", {}).get(name, DEFAULT_CHECK_OPTIONS[name])
 
 
 def IdleOption(name):
-    section = config.get("idle_shutdown")
-    if not isinstance(section, dict):
-        return DEFAULT_IDLE_OPTIONS[name]
-    return section.get(name, DEFAULT_IDLE_OPTIONS[name])
+    return config.get("idle_shutdown", {}).get(name, DEFAULT_IDLE_OPTIONS[name])
+
+
+def _WaitInterruptible(seconds, stop_event=None):
+    """Sleep for `seconds`, returning True early if `stop_event` is set."""
+    if stop_event is not None:
+        return stop_event.wait(seconds)
+    time.sleep(seconds)
+    return False
 
 
 def FormatDuration(seconds):
@@ -184,51 +177,37 @@ def RefreshMcdrMode():
 
 def InitalizeOnFirstRun():
     RefreshMcdrMode()
-    if not os.path.exists(GetMirrorDir()):
+    if os.path.exists(GetMirrorDir()):
+        return
+    print(
+        "[MirrorServerReforged] 看起来你是第一次运行本插件？我们将会为您进行首次运行的初始化"
+    )
+    print("[MirrorServerReforged] 正在创建镜像文件夹……")
+    os.makedirs(GetMirrorDir(), exist_ok=True)
+    if MCDR:
         print(
-            "[MirrorServerReforged] 看起来你是第一次运行本插件？我们将会为您进行首次运行的初始化"
+            "[MirrorServerReforged] 检测到MCDR，我们将会按照MCDR的目录结构创建文件夹"
         )
-        print("[MirrorServerReforged] 正在创建镜像文件夹……")
-        if MCDR:
-            # MCDR mode on, create Mirror folder and a server folder in Mirror folder
-            print(
-                "[MirrorServerReforged] 检测到MCDR，我们将会按照MCDR的目录结构创建文件夹"
-            )
-            try:
-                os.makedirs(GetMirrorDir())
-            except Exception:
-                print("[MirrorServerReforged] Mirror文件夹已存在！")
-            os.makedirs(os.path.join(GetMirrorDir(), "server"), exist_ok=True)
-            # Create MCDR dictionary structure
-            subprocess.run(
-                [sys.executable, "-m", "mcdreforged", "init"],
-                cwd=GetMirrorDir(),
-                check=False,
-            )
-            os.makedirs(os.path.join(GetMirrorDir(), "server", "world"), exist_ok=True)
-        else:  # MCDR mode off, turn into legacy mode. Like Vanilla, Bukkit, Waterfalls and so on.
-            print(
-                "[MirrorServerReforged] 未检测到MCDR，我们将会按照普通服务器的目录结构创建文件夹"
-            )
-            try:
-                os.makedirs(GetMirrorDir())
-            except Exception:
-                print("[MirrorServerReforged] Mirror文件夹已存在！")
-            for world in config["world"]:
-                os.makedirs(os.path.join(GetMirrorDir(), world))
-        print("[MirrorServerReforged] 初始化完成！")
+        os.makedirs(os.path.join(GetMirrorDir(), "server"), exist_ok=True)
+        subprocess.run(
+            [sys.executable, "-m", "mcdreforged", "init"],
+            cwd=GetMirrorDir(),
+            check=False,
+        )
+        os.makedirs(os.path.join(GetMirrorDir(), "server", "world"), exist_ok=True)
+    else:
+        print(
+            "[MirrorServerReforged] 未检测到MCDR，我们将会按照普通服务器的目录结构创建文件夹"
+        )
+        for world in config["world"]:
+            os.makedirs(os.path.join(GetMirrorDir(), world), exist_ok=True)
+    print("[MirrorServerReforged] 初始化完成！")
 
 
 def CreateConfig():
     print("[MirrorServerReforged] 正在创建配置文件……")
-    global config
     with open(GetConfigPath(), "w", encoding="utf-8") as f:
         f.write(json.dumps(config, indent=2, separators=(",", ":"), ensure_ascii=False))
-
-
-def RconInit(host, port, password):
-    Rcon = RconConnection(host, port, password)
-    return Rcon
 
 
 def LoadConfig():
@@ -278,10 +257,15 @@ def MirrorBroadcast(InterFace, message, color=RColor.gold):
     tellraw = RTextList(
         RText("[MirrorServerReforged] ", RColor.aqua), RText(message, color)
     )
-    conn = RconInit(rcon_config["host"], rcon_config["port"], rcon_config["password"])
+    conn = RconConnection(
+        rcon_config["host"], rcon_config["port"], rcon_config["password"]
+    )
     try:
         if not conn.connect():
-            raise RuntimeError("无法连接镜像服的Rcon")
+            InterFace.logger.warning(
+                "[MirrorServerReforged] 无法向镜像服广播消息！原因为：无法连接镜像服的Rcon"
+            )
+            return
         conn.send_command(
             "tellraw @a {}".format(tellraw.to_json_str()), max_retry_time=3
         )
@@ -493,12 +477,8 @@ def WaitForMirrorStart(process, timeout=None, stop_event=None):
                 reference = exited_at if last_alive_at is None else max(exited_at, last_alive_at)
                 if now - reference >= CheckOption("start_exit_grace"):
                     return MirrorStartResult.EXITED
-        interval = CheckOption("start_interval")
-        if stop_event is not None:
-            if stop_event.wait(interval):
-                return None
-        else:
-            time.sleep(interval)
+        if _WaitInterruptible(CheckOption("start_interval"), stop_event):
+            return None
     return MirrorStartResult.TIMEOUT
 
 
@@ -552,11 +532,8 @@ def DidLaunchFailImmediately(process, stop_event=None):
             return False
         if process.poll() is not None:
             return process.returncode != 0 and not IsMirrorAlive()
-        if stop_event is not None:
-            if stop_event.wait(LAUNCH_FALLBACK_POLL):
-                return False
-        else:
-            time.sleep(LAUNCH_FALLBACK_POLL)
+        if _WaitInterruptible(LAUNCH_FALLBACK_POLL, stop_event):
+            return False
     if process.poll() is not None:
         return process.returncode != 0 and not IsMirrorAlive()
     return False
@@ -658,29 +635,14 @@ def Start(server):
     ServerStart(InterFace)
 
 
-def GetInterFace(*args):
-    global Interface
-    InterFace = ServerInterface.get_instance().as_plugin_server_interface()
-    return InterFace
-
-
-# def Status(server):
-#     if Started:
-#         server.reply('§b[MirrorServerReforged] §6镜像服正在运行……')
-#     else:
-#         server.reply('§b[MirrorServerReforged] §6镜像服未运行……')
-
-
-def GetMirrorProcess():
-    """Return the raw mirror server process handle, which may already have exited."""
-    return globals().get("MirrorProcess")
+def GetInterFace():
+    return ServerInterface.get_instance().as_plugin_server_interface()
 
 
 def GetRunningMirrorProcess():
     """Return the mirror server process handle, or None if it is unknown or already exited."""
-    process = GetMirrorProcess()
-    if process is not None and process.poll() is None:
-        return process
+    if MirrorProcess is not None and MirrorProcess.poll() is None:
+        return MirrorProcess
     return None
 
 
@@ -700,12 +662,8 @@ def WaitForMirrorStop(host, port, process, timeout=None, stop_event=None):
                 return True
         elif not IsTcpPortOpen(host, port):
             return True
-        interval = CheckOption("stop_interval")
-        if stop_event is not None:
-            if stop_event.wait(interval):
-                return None
-        else:
-            time.sleep(interval)
+        if _WaitInterruptible(CheckOption("stop_interval"), stop_event):
+            return None
     return False
 
 
@@ -718,7 +676,7 @@ def SendMirrorStop(stop_event=None):
     host, port = rcon_config["host"], rcon_config["port"]
     # Only trust the process handle if it is still alive before the stop command is sent
     process = GetRunningMirrorProcess()
-    conn = RconInit(host, port, rcon_config["password"])
+    conn = RconConnection(host, port, rcon_config["password"])
     try:
         connected = conn.connect()
     except Exception as e:
@@ -763,8 +721,6 @@ def StopMirrorServer(server):
 
 
 def Stop(server):
-    # global Started
-    # if Started:
     if config["rcon"]["enable"]:
         server.reply("§b[MirrorServerReforged] §6正在向镜像服发送关闭指令……")
         StopMirrorServer(server)
@@ -772,8 +728,6 @@ def Stop(server):
         server.reply(
             "§b[MirrorServerReforged] §6无法通过Rcon停止镜像服，因为Rcon未开启！"
         )
-    # else:
-    #     server.reply('§b[MirrorServerReforged] §6镜像服未运行！')
 
 
 # The mirror server is shut down automatically once it has stayed empty for a while. The
@@ -985,10 +939,10 @@ def ConfigToDo():
 
 
 def on_load(server, prev):
-    global idle_stop_event, idle_wake_event
-    ConfigToDo()  # Load Config
-    InitalizeOnFirstRun()  # Initalize if this is the first run
-    # builder = SimpleCommandBuilder()
+    global help_msg, idle_stop_event, idle_wake_event
+    help_msg = BuildHelpMessage(str(server.get_self_metadata().version))
+    ConfigToDo()
+    InitalizeOnFirstRun()
     server.register_help_message("!!msr", "MirrorServerReforged 帮助")
     server.register_command(
         Literal("!!msr")
@@ -999,19 +953,10 @@ def on_load(server, prev):
         .then(Literal("start").runs(Start))
         .then(Literal("stop").runs(Stop))
         .then(Literal("init").runs(Initalize))
-        # .then(Literal('status').runs(Status))
     )
-    # register stop confirm command (TOO LAZY TO REBUILD THE PREVIOUS COMMAND)
-    # builder.command('!!msr help', DisplayHelp)
-    # builder.command('!!msr sync', Sync)
-    # builder.command('!!msr reload', Reload)
-    # builder.command('!!msr start', Start)
-    # builder.command('!!msr stop', Stop)
-    # builder.command('!!msr init', Initalize)
-    # builder.register(server)
     idle_stop_event = threading.Event()
     idle_wake_event = threading.Event()
-    WatchMirrorIdle(GetInterFace())
+    WatchMirrorIdle(server)
 
 
 def on_unload(server):
