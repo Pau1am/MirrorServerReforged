@@ -21,10 +21,12 @@ from .utils import (
     GetLogDirectories,
     GetNewestLogMtime,
     GetOnlinePlayerCount,
+    HasMcdrCommand,
     IsMinecraftServerReady,
     IsTcpPortOpen,
     ReadServerProperties,
     ResetServerProtocolVersion,
+    ResolveLaunchCommands,
     ToAbsolutePath,
 )
 
@@ -122,6 +124,8 @@ path = os.getcwd()
 syncFlag = False
 start_lock = threading.Lock()
 starting = False
+LAUNCH_FALLBACK_PROBE = 0.5
+LAUNCH_FALLBACK_POLL = 0.05
 # Initalize End
 
 
@@ -170,13 +174,16 @@ def GetConfigPath():
     return os.path.join(path, "config", "MirrorServerReforged.json")
 
 
-def InitalizeOnFirstRun():
-    if (
+def RefreshMcdrMode():
+    global MCDR
+    MCDR = (
         os.path.exists(os.path.join(GetMirrorDir(), "MCDReforged.py"))
-        or "mcdreforged" in config["command"]
-    ):
-        global MCDR
-        MCDR = True  # Turn on MCDR mode
+        or HasMcdrCommand(config.get("command"))
+    )
+
+
+def InitalizeOnFirstRun():
+    RefreshMcdrMode()
     if not os.path.exists(GetMirrorDir()):
         print(
             "[MirrorServerReforged] 看起来你是第一次运行本插件？我们将会为您进行首次运行的初始化"
@@ -527,25 +534,94 @@ def NotifyMirrorStart(InterFace, process, stop_event=None):
         )
 
 
-def LaunchMirrorProcess(InterFace):
+def SpawnMirrorProcess(command, mirror_dir):
+    if platform == "win32":
+        return subprocess.Popen(
+            command,
+            cwd=mirror_dir,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
+    return subprocess.Popen(command, cwd=mirror_dir, shell=True)
+
+
+def DidLaunchFailImmediately(process, stop_event=None):
+    """Briefly probe a spawned process when fallback commands exist."""
+    deadline = time.monotonic() + LAUNCH_FALLBACK_PROBE
+    while time.monotonic() < deadline:
+        if stop_event is not None and stop_event.is_set():
+            return False
+        if process.poll() is not None:
+            return process.returncode != 0 and not IsMirrorAlive()
+        if stop_event is not None:
+            if stop_event.wait(LAUNCH_FALLBACK_POLL):
+                return False
+        else:
+            time.sleep(LAUNCH_FALLBACK_POLL)
+    if process.poll() is not None:
+        return process.returncode != 0 and not IsMirrorAlive()
+    return False
+
+
+def LaunchMirrorProcess(InterFace, stop_event=None):
     global MirrorProcess
     MirrorProcess = None
-    mirror_dir = GetMirrorDir()
-    try:
-        if platform == "win32":
-            MirrorProcess = subprocess.Popen(
-                config["command"],
-                cwd=mirror_dir,
-                creationflags=subprocess.CREATE_NEW_CONSOLE,
-            )
-        else:
-            MirrorProcess = subprocess.Popen(
-                config["command"], cwd=mirror_dir, shell=True
-            )
-    except Exception as e:
-        Broadcast(InterFace, "启动失败！原因为：{}".format(e), RColor.red)
+    commands = ResolveLaunchCommands(config.get("command"), platform)
+    if not commands:
+        Broadcast(
+            InterFace,
+            "启动失败！当前系统（{}）未配置可用的启动命令。".format(platform),
+            RColor.red,
+        )
         return None
-    return MirrorProcess
+    mirror_dir = GetMirrorDir()
+    errors = []
+    for index, command in enumerate(commands):
+        if stop_event is not None and stop_event.is_set():
+            return None
+        has_fallback = index + 1 < len(commands)
+        try:
+            process = SpawnMirrorProcess(command, mirror_dir)
+        except OSError as e:
+            errors.append((command, str(e)))
+            if has_fallback:
+                InterFace.logger.warning(
+                    "[MirrorServerReforged] 启动命令执行失败（{}）：{}，尝试下一条备用命令".format(
+                        command, e
+                    )
+                )
+            continue
+        if has_fallback and DidLaunchFailImmediately(process, stop_event=stop_event):
+            reason = "进程立即退出（退出码 {}）".format(process.returncode)
+            errors.append((command, reason))
+            InterFace.logger.warning(
+                "[MirrorServerReforged] 启动命令执行失败（{}）：{}，尝试下一条备用命令".format(
+                    command, reason
+                )
+            )
+            continue
+        MirrorProcess = process
+        if index > 0:
+            InterFace.logger.info(
+                "[MirrorServerReforged] 已回退至第 {} 条启动命令：{}".format(
+                    index + 1, command
+                )
+            )
+        return process
+    if len(errors) == 1:
+        Broadcast(InterFace, "启动失败！原因为：{}".format(errors[0][1]), RColor.red)
+    else:
+        for command, reason in errors:
+            InterFace.logger.warning(
+                "[MirrorServerReforged] 候选启动命令失败（{}）：{}".format(command, reason)
+            )
+        Broadcast(
+            InterFace,
+            "启动失败！{}条候选启动命令均执行失败，最后一次原因为：{}".format(
+                len(errors), errors[-1][1]
+            ),
+            RColor.red,
+        )
+    return None
 
 
 @new_thread("MSR-Main")
@@ -553,7 +629,7 @@ def ServerStart(InterFace):
     global starting
     stop_event = idle_stop_event
     try:
-        process = LaunchMirrorProcess(InterFace)
+        process = LaunchMirrorProcess(InterFace, stop_event=stop_event)
         if process is None:
             return
         NotifyMirrorStart(InterFace, process, stop_event=stop_event)
@@ -904,6 +980,7 @@ def ConfigToDo():
         LoadConfig()
     else:
         CreateConfig()
+    RefreshMcdrMode()
     WakeIdleWatcher()
 
 

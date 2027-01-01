@@ -254,3 +254,61 @@ def GetOnlinePlayerCount(host, port, timeout=2):
 
 def IsMinecraftServerReady(host, port, timeout=2):
     return GetServerProtocolVersion(host, port, timeout) is not None
+
+
+def GetPlatformAliases(platform_name):
+    name = (platform_name or "").lower()
+    if name == "win32":
+        return ("win32", "windows", "win")
+    if name == "darwin":
+        return ("darwin", "macos", "mac", "osx")
+    if name.startswith("linux"):
+        return ("linux",) if name == "linux" else ("linux", name)
+    return (name,) if name else ()
+
+
+def _NormalizeCommandEntries(value):
+    if isinstance(value, str):
+        text = value.strip()
+        return [text] if text else []
+    if isinstance(value, list):
+        result = []
+        for item in value:
+            if isinstance(item, str):
+                text = item.strip()
+                if text:
+                    result.append(text)
+        return result
+    return []
+
+
+def ResolveLaunchCommands(command_config, platform_name):
+    """Resolve config['command'] into an ordered list of launch commands for platform_name."""
+    if isinstance(command_config, dict):
+        lowered = {}
+        for key, value in command_config.items():
+            if isinstance(key, str):
+                lowered[key.strip().lower()] = value
+        for alias in GetPlatformAliases(platform_name):
+            if alias in lowered:
+                entries = _NormalizeCommandEntries(lowered[alias])
+                if entries:
+                    return entries
+        for fallback_key in ("default", "*"):
+            if fallback_key in lowered:
+                entries = _NormalizeCommandEntries(lowered[fallback_key])
+                if entries:
+                    return entries
+        return []
+    return _NormalizeCommandEntries(command_config)
+
+
+def HasMcdrCommand(command_config):
+    """Return True if any configured launch command references mcdreforged."""
+    if isinstance(command_config, str):
+        return "mcdreforged" in command_config.lower()
+    if isinstance(command_config, list):
+        return any(HasMcdrCommand(item) for item in command_config)
+    if isinstance(command_config, dict):
+        return any(HasMcdrCommand(value) for value in command_config.values())
+    return False

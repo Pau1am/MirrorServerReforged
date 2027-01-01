@@ -37,13 +37,16 @@ If you want to change the config of this plugin, you can change the content of `
     "password":"password"
   },
   "source": "./server",
-  "target': './Mirror/server"
+  "target": "./Mirror/server"
 }
 ```
 
 Now, I'll introduce the content of the config file:
 - `world` is a list include all your world's folders. For `Vanilla` type server, this can leave it as default. But for `Bukkit`/`Waterfall`/`Catserver` or other server cores like them that have more than one world folder, you need to input them in the list follow after `world`. E.G.: The `Bukkit` server has folders `world`, `world_nether`, `world_the_end`, then it should be filled with `['world','world_nether','world_the_end']`.
-- `command` Start command. Here we use this command as you use MCDR in your mirror server as default. For `Vanilla` or `Bukkit-Like` server, you need to change it to the suitable one. E.G.: `java -Xmx16G -Xms1G -jar server.jar nogui`
+- `command` Start command. Supports three forms:
+    - A single string (default), e.g. `"python3 -m mcdreforged"` or `"java -Xmx16G -Xms1G -jar server.jar nogui"`.
+    - A list of fallback commands, e.g. `["..\\..\\.mcdr\\Scripts\\mcdreforged.exe", "python -m mcdreforged"]`; tried in order when an earlier command fails to launch or exits immediately with a non-zero code.
+    - A platform map keyed by `win32`/`windows`, `darwin`/`macos`, `linux`, and optional `default`, where each value can be a single string or a fallback list.
 - `rcon` will contain all the rcon-related config and this feature will only be used to turn off the mirror server remotely.
     - `enable` is the switch of rcon feature, it should be `true` or `false`. Rcon will not be able to use if this is set to `false`, especially the command `!!msr stop`
     - `host` is the address of your mirror server, change it as your need.
