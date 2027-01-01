@@ -5,8 +5,10 @@ as arguments, and ``__init__.py`` passes in the config.
 """
 import json
 import os
+import shlex
 import socket
 import struct
+import sys
 
 import javaproperties
 
@@ -298,3 +300,43 @@ def ResolveWindowsCommand(command, mirror_dir):
         if os.path.exists(resolved):
             return '"{}"{}'.format(resolved, rest)
     return stripped
+
+
+def _QuoteExecutable(exe_path, platform_name):
+    if platform_name == "win32":
+        return '"{}"'.format(exe_path) if " " in exe_path else exe_path
+    return shlex.quote(exe_path)
+
+
+def ResolveMcdrExecutable(python_executable=None, platform_name=None):
+    """Return a launch command for the active MCDR environment's launcher or python -m."""
+    python_exe = python_executable or sys.executable
+    plat = platform_name or sys.platform
+    bin_dir = os.path.dirname(os.path.abspath(python_exe))
+    if plat == "win32":
+        candidate = os.path.join(bin_dir, "mcdreforged.exe")
+        if os.path.isfile(candidate):
+            return _QuoteExecutable(candidate, plat)
+    else:
+        candidate = os.path.join(bin_dir, "mcdreforged")
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return _QuoteExecutable(candidate, plat)
+    return "{} -m mcdreforged".format(_QuoteExecutable(python_exe, plat))
+
+
+def ExpandLaunchPlaceholders(command, python_executable=None, platform_name=None):
+    """Expand `{python}` and `{mcdreforged}` placeholders using the active runtime environment."""
+    if "{python}" not in command and "{mcdreforged}" not in command:
+        return command
+    python_exe = python_executable or sys.executable
+    plat = platform_name or sys.platform
+    quoted_python = _QuoteExecutable(python_exe, plat)
+    resolved_mcdr = ResolveMcdrExecutable(python_exe, plat)
+
+    result = command
+    for quote in ('"', "'"):
+        result = result.replace(quote + "{python}" + quote, quoted_python)
+        result = result.replace(quote + "{mcdreforged}" + quote, resolved_mcdr)
+    result = result.replace("{python}", quoted_python)
+    result = result.replace("{mcdreforged}", resolved_mcdr)
+    return result

@@ -16,6 +16,7 @@ from mcdreforged.api.rtext import RColor, RText, RTextList
 from mcdreforged.mcdr_server import ServerInterface
 
 from .utils import (
+    ExpandLaunchPlaceholders,
     FindServerProperties,
     GetLogDirectories,
     GetNewestLogMtime,
@@ -31,11 +32,7 @@ from .utils import (
 )
 
 platform = sys.platform
-
-if sys.platform == "win32":
-    MCDR_Command = "python -m mcdreforged"
-else:
-    MCDR_Command = "python3 -m mcdreforged"
+MCDR_Command = "{mcdreforged}"
 
 PLUGIN_VERSION = "1.0.8+fork.1"
 
@@ -548,14 +545,15 @@ def NotifyMirrorStart(server, process, stop_event=None):
 
 
 def SpawnMirrorProcess(command, mirror_dir):
+    expanded = ExpandLaunchPlaceholders(command, sys.executable, platform)
     if platform == "win32":
-        resolved = ResolveWindowsCommand(command, mirror_dir)
+        resolved = ResolveWindowsCommand(expanded, mirror_dir)
         return subprocess.Popen(
             resolved,
             cwd=mirror_dir,
             creationflags=subprocess.CREATE_NEW_CONSOLE,
         )
-    return subprocess.Popen(command, cwd=mirror_dir, shell=True)
+    return subprocess.Popen(expanded, cwd=mirror_dir, shell=True)
 
 
 def DidLaunchFailImmediately(process, stop_event=None):

@@ -34,7 +34,7 @@
 
 - **镜像同步与安全落盘**：`!!msr sync` 在主服运行时先执行 `save-off` 与 `save-all flush`，等待服务端返回 `Saved the game` 确认落盘后再进行原子切换复制；镜像服运行中自动拒绝同步，避免覆盖或 Windows 文件锁报错。
 - **启动与关闭状态通知**：`!!msr start` 通过 Minecraft Server List Ping 与 RCON 端口确认就绪后向全服与控制台广播；`!!msr stop` 确认进程退出或 RCON 断开后再回复彻底关闭。
-- **跨平台分派与自动回退启动**：`command` 支持单条字符串、候选列表及按平台（`win32`/`windows`、`darwin`/`macos`、`linux`、`default`）分派；前一条命令找不到文件、无权限或立即以非零退出码退出时自动尝试下一条；Windows 下自动相对 `Mirror/` 解析相对路径，不修改 MCDR 全局工作目录。
+- **跨平台分派、虚拟环境自动探测与回退启动**：`command` 支持单条字符串、候选列表及按平台（`win32`/`windows`、`darwin`/`macos`、`linux`、`default`）分派；内置 `{mcdreforged}` / `{python}` 运行时占位符，自动指向当前宿主 MCDR 所在的虚拟环境而不改写磁盘配置；前一条命令失败时自动回退下一条，Windows 下自动相对 `Mirror/` 解析相对路径，不修改 MCDR 全局工作目录。
 - **闲置超时自动关闭**：开启 `idle_shutdown` 后按「远粗近密」策略监测镜像服在线人数，依次提前提醒、逐秒倒数并在关闭前二次确认；倒数期间有玩家加入时中止倒计时并向主服与镜像服双端广播。
 - **实时状态查询与并发保护**：恢复并实现 `!!msr status` 实时查询同步/启停/在线人数；防止 `!!msr start`、`!!msr stop`、`!!msr sync` 并发重入，配置文件语法错误时 `!!msr reload` 自动保留旧配置。
 
@@ -77,15 +77,12 @@
     "world"
   ],
   "command": {
-    "win32": [
-      "..\\..\\.mcdr\\Scripts\\mcdreforged.exe",
-      "python -m mcdreforged"
-    ],
+    "win32": "{mcdreforged}",
     "darwin": [
       "open -a Terminal ./start_mirror.command",
-      "python3 -m mcdreforged"
+      "{mcdreforged}"
     ],
-    "default": "python3 -m mcdreforged"
+    "default": "{mcdreforged}"
   },
   "rcon": {
     "enable": false,
@@ -121,7 +118,7 @@
 | 选项 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `world` | `["world"]` | 需要同步的世界目录列表 |
-| `command` | 按系统默认 `python(3) -m mcdreforged` | 支持单条字符串、候选命令列表，或按系统分派的对象（键支持 `win32`/`windows`/`win`、`darwin`/`macos`/`mac`/`osx`、`linux`、`default`/`*`，值可为字符串或列表） |
+| `command` | `"{mcdreforged}"` | 支持单条字符串、候选列表或按系统分派对象（键支持 `win32`/`windows`/`win`、`darwin`/`macos`/`mac`/`osx`、`linux`、`default`/`*`）；支持 `{mcdreforged}` 与 `{python}` 运行时占位符，自动解析为当前宿主 MCDR 虚拟环境的可执行文件（不修改配置文件） |
 | `rcon.enable` | `false` | 是否启用 RCON（`!!msr stop` 与 `idle_shutdown` 必需） |
 | `rcon.host` | `"localhost"` | 镜像服 RCON 地址 |
 | `rcon.port` | `25575` | 镜像服 RCON 端口 |

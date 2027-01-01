@@ -34,7 +34,7 @@ This fork keeps configuration compatibility with upstream while maintaining thes
 
 - **Safe World Sync**: On a running main server, `!!msr sync` runs `save-off` and `save-all flush`, waits for `Saved the game` before atomic copy-and-swap, and refuses to sync while the mirror server is running.
 - **Start & Stop Notifications**: `!!msr start` probes Minecraft Server List Ping and RCON until ready, then broadcasts to both in-game chat and the MCDR console; `!!msr stop` waits until the mirror process or RCON closes before replying.
-- **Cross-Platform & Fallback Launch Commands**: `command` accepts a string, an ordered fallback list, or a platform map (`win32`/`windows`, `darwin`/`macos`, `linux`, `default`). If a command fails with `OSError` or exits immediately with a non-zero code, the plugin falls back to the next entry. Relative Windows executables are resolved against `Mirror/` without calling `os.chdir()`.
+- **Cross-Platform, Auto-Venv & Fallback Launch Commands**: `command` accepts a string, an ordered fallback list, or a platform map (`win32`/`windows`, `darwin`/`macos`, `linux`, `default`). Supports runtime `{mcdreforged}` and `{python}` placeholders that resolve to the active host MCDR virtual environment without mutating config files on disk. Failed commands fall back automatically, and relative Windows executables resolve against `Mirror/` without calling `os.chdir()`.
 - **Idle Auto-Shutdown**: Optional `idle_shutdown` monitors online player count with coarse-to-fine intervals, broadcasts an advance warning and per-second countdown, and cancels with a dual-server broadcast if a player joins during the countdown.
 - **Live Status & Concurrency Guards**: Implements `!!msr status`, guards `start`/`stop`/`sync` against concurrent calls, and preserves the previous config if `!!msr reload` encounters invalid JSON.
 
@@ -77,15 +77,12 @@ Default path: `config/MirrorServerReforged.json`
     "world"
   ],
   "command": {
-    "win32": [
-      "..\\..\\.mcdr\\Scripts\\mcdreforged.exe",
-      "python -m mcdreforged"
-    ],
+    "win32": "{mcdreforged}",
     "darwin": [
       "open -a Terminal ./start_mirror.command",
-      "python3 -m mcdreforged"
+      "{mcdreforged}"
     ],
-    "default": "python3 -m mcdreforged"
+    "default": "{mcdreforged}"
   },
   "rcon": {
     "enable": false,
@@ -121,7 +118,7 @@ Default path: `config/MirrorServerReforged.json`
 | Option | Default | Description |
 | :--- | :--- | :--- |
 | `world` | `["world"]` | World directories to sync |
-| `command` | `python(3) -m mcdreforged` | String, fallback list, or platform map (`win32`/`windows`/`win`, `darwin`/`macos`/`mac`/`osx`, `linux`, `default`/`*`) |
+| `command` | `"{mcdreforged}"` | String, fallback list, or platform map (`win32`/`windows`/`win`, `darwin`/`macos`/`mac`/`osx`, `linux`, `default`/`*`); supports `{mcdreforged}` and `{python}` runtime placeholders resolved to the active MCDR virtual environment |
 | `rcon.enable` | `false` | Enable RCON (required for `!!msr stop` and `idle_shutdown`) |
 | `rcon.host` | `"localhost"` | Mirror server RCON host |
 | `rcon.port` | `25575` | Mirror server RCON port |
