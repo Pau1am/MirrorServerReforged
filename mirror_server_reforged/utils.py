@@ -160,8 +160,9 @@ def ReadStatusPayload(host, port, protocol_version, timeout=2):
                 + struct.pack(">H", port)
                 + b"\x01"
             )
-            connection.sendall(EncodeVarInt(len(handshake)) + handshake)
-            connection.sendall(EncodeVarInt(1) + b"\x00")
+            connection.sendall(
+                EncodeVarInt(len(handshake)) + handshake + EncodeVarInt(1) + b"\x00"
+            )
             DecodeVarInt(connection)  # packet length
             if DecodeVarInt(connection) != 0:  # packet id
                 return None
@@ -271,3 +272,29 @@ def HasMcdrCommand(command_config):
     if isinstance(command_config, dict):
         return any(HasMcdrCommand(value) for value in command_config.values())
     return False
+
+
+def ResolveWindowsCommand(command, mirror_dir):
+    """Resolve a relative executable against mirror_dir for Windows CreateProcessW."""
+    stripped = command.strip()
+    if not stripped:
+        return stripped
+    if not stripped.startswith('"') and ("\\" in stripped or "/" in stripped):
+        whole = os.path.abspath(os.path.join(mirror_dir, stripped))
+        if os.path.isfile(whole):
+            return '"{}"'.format(whole)
+    if stripped.startswith('"'):
+        end = stripped.find('"', 1)
+        if end < 0:
+            return stripped
+        exe = stripped[1:end]
+        rest = stripped[end + 1 :]
+    else:
+        parts = stripped.split(None, 1)
+        exe = parts[0]
+        rest = " " + parts[1] if len(parts) > 1 else ""
+    if ("\\" in exe or "/" in exe) and not os.path.isabs(exe):
+        resolved = os.path.abspath(os.path.join(mirror_dir, exe))
+        if os.path.exists(resolved):
+            return '"{}"{}'.format(resolved, rest)
+    return stripped
