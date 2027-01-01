@@ -37,13 +37,16 @@ If you want to change the config of this plugin, you can change the content of `
     "password":"password"
   },
   "source": "./server",
-  "target': './Mirror/server"
+  "target": "./Mirror/server"
 }
 ```
 
 Now, I'll introduce the content of the config file:
 - `world` is a list include all your world's folders. For `Vanilla` type server, this can leave it as default. But for `Bukkit`/`Waterfall`/`Catserver` or other server cores like them that have more than one world folder, you need to input them in the list follow after `world`. E.G.: The `Bukkit` server has folders `world`, `world_nether`, `world_the_end`, then it should be filled with `['world','world_nether','world_the_end']`.
-- `command` Start command. Here we use this command as you use MCDR in your mirror server as default. For `Vanilla` or `Bukkit-Like` server, you need to change it to the suitable one. E.G.: `java -Xmx16G -Xms1G -jar server.jar nogui`
+- `command` Start command. Supports three forms:
+    - A single string (default), e.g. `"python3 -m mcdreforged"` or `"java -Xmx16G -Xms1G -jar server.jar nogui"`.
+    - A list of fallback commands, e.g. `["..\\..\\.mcdr\\Scripts\\mcdreforged.exe", "python -m mcdreforged"]`; tried in order when an earlier command fails to launch or exits immediately with a non-zero code.
+    - A platform map keyed by `win32`/`windows`, `darwin`/`macos`, `linux`, and optional `default`, where each value can be a single string or a fallback list.
 - `rcon` will contain all the rcon-related config and this feature will only be used to turn off the mirror server remotely.
     - `enable` is the switch of rcon feature, it should be `true` or `false`. Rcon will not be able to use if this is set to `false`, especially the command `!!msr stop`
     - `host` is the address of your mirror server, change it as your need.
@@ -51,6 +54,14 @@ Now, I'll introduce the content of the config file:
     - `password` is the password of the rcon feature on your mirror server, change it as your need.
 - `source` is the save folder of you main server save.
 - `target` is the save folder of your mirror server save.
+- `check` contains the options of the mirror server startup / shutdown checks (wait timeouts, check intervals, ...). Usually no need to change them.
+- `idle_shutdown` contains the options of the idle shutdown, which is disabled by default.
+    - `enable` is the switch of the idle shutdown. Once it is `true`, the mirror server is stopped automatically when nobody has played on it for a while (the rcon feature is needed).
+    - `idle_timeout` is how long (in second) the mirror server may stay empty before it is stopped, e.g. `1800` for half an hour.
+    - `notice_advance` is how long (in second) before that shutdown the players are warned about it, e.g. `300` for 5 minutes.
+    - `countdown` is how many seconds before that shutdown the countdown is broadcast every second, `10` by default.
+    - `check_interval` is the interval (in second) between two online player checks while the shutdown is still far away, `300` by default.
+    - `near_check_interval` is the interval (in second) between two online player checks once the players have been warned and the shutdown is close, `10` by default.
 
 ## Command List
 
@@ -63,3 +74,7 @@ Now, I'll introduce the content of the config file:
 !!msr init - Initalize mirror server (Use it only when you use MCDR in your mirror server)
 !!msr status - Checkout the status of your mirror server
 ```
+
+After `!!msr start` the plugin broadcasts a notice once the mirror server is ready, and after `!!msr stop` it notifies the command source once the mirror server has fully stopped.
+
+With `idle_shutdown` enabled the mirror server is stopped automatically once it has stayed empty for `idle_timeout`: the players are warned once `notice_advance` before the shutdown, a countdown is broadcast every second during the last `countdown` seconds, and one more notice follows after the mirror server has fully stopped. The checks adapt to how close the shutdown is: `check_interval` while it is still far away, and `near_check_interval` once the players have been warned, with a check every second during the countdown. If a player joins the mirror server during that countdown, the countdown is called off and a notice about it is broadcast to both the main server and the mirror server; the mirror server keeps running until it falls idle again.

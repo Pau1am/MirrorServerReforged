@@ -1,15 +1,23 @@
 {
   "id": "mirror_server_reforged",
-  "version": "1.0.8",
+  "version": "1.0.8+fork.1",
   "name": "MirrorServerReforged",
   "description": {
-    "en_us": "A reforged version of [MCDR-Mirror-Server](https://github.com/GamerNoTitle/MCDR-Mirror-Server), which is a plugin for MCDR-Reforged 2.15.0+.",
-    "zh_cn": "[MCDR-Mirror-Server](https://github.com/GamerNoTitle/MCDR-Mirror-Server)的重置版，适用于MCDR 2.15.0+的镜像服插件"
+    "en_us": "Fork of EMUnion/MirrorServerReforged with start/stop notices, idle auto-shutdown, cross-platform/fallback launch commands, status query, and safer world sync.",
+    "zh_cn": "EMUnion/MirrorServerReforged 的维护分支：新增启停通知、闲置自动关服、跨平台与回退启动命令、状态查询及安全地图同步"
   },
+  "author": [
+    "GamerNoTitle",
+    "Pau1am"
+  ],
+  "link": "https://github.com/Pau1am/MirrorServerReforged",
+  "links": {
+    "homepage": "https://github.com/Pau1am/MirrorServerReforged",
+    "source": "https://github.com/Pau1am/MirrorServerReforged",
+    "issues": "https://github.com/Pau1am/MirrorServerReforged/issues"
+  },
+  "license": "Apache-2.0",
   "dependencies": {
     "mcdreforged": ">=2.15.0"
-  },
-  "resources": ["docs", "README.md"],
-  "author": "GamerNoTitle",
-  "link": "https://github.com/EMUnion/MirrorServerReforged"
+  }
 }

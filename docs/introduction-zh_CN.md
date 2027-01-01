@@ -37,13 +37,17 @@
     "password":"password"
   },
   "source": "./server",
-  "target': './Mirror/server"
+  "target": "./Mirror/server"
 }
 ```
 
 配置文件的内容说明如下：
 - `world`世界列表，对于`Vanilla`类型的服务器可以不用动，但是对于`Bukkit`/`Waterfall`/`Catserver`之类的客户端，它的世界文件夹有多个，则需要逐个填入，例如`world_nether`和`world_the_end`，加上原有的`world`，就应该改成`['world','world_nether','world_the_end']`
-- `command` 启动命令，对于默认的启动命令，则是在认为您使用了MCDReforged的情况下填写的，但如果是使用上面说的纯`Vanilla`或者类`Bukkit`服务端，则需要进行修改，例如改成`java -Xmx16G -Xms1G -jar server.jar nogui`
+- `command` 启动命令，支持三种写法：
+    - 单条字符串（默认），例如 `"python3 -m mcdreforged"` 或 `"java -Xmx16G -Xms1G -jar server.jar nogui"`
+    - 候选命令列表，例如 `["..\\..\\.mcdr\\Scripts\\mcdreforged.exe", "python -m mcdreforged"]`，按顺序尝试，前一条启动失败（找不到文件、无权限或立即以非零退出码退出）时自动回退至下一条
+    - 按操作系统分派的对象，键名支持 `win32`/`windows`、`darwin`/`macos`、`linux` 及兜底键 `default`，每个平台的值同样可以是单条字符串或候选列表，例如：
+      `{"win32": ["..\\..\\.mcdr\\Scripts\\mcdreforged.exe", "python -m mcdreforged"], "darwin": ["open -a Terminal ./start_mirror.command", "python3 -m mcdreforged"]}`
 - `rcon`是rcon功能的详细配置，该功能只会被用于远程关闭服务器
     - `enable`是rcon功能的总开关，表示您是否要启用本插件的rcon来进行远程服务器的关闭，参考值为`true`和`false`，当设定为`false`时，`!!msr stop`命令将不可用
     - `host`是rcon功能的宿服务器地址，根据自身需求填写即可
@@ -51,6 +55,14 @@
     - `password`是rcon功能的宿服务器的密码，根据自身需求填写即可
 - `source`是你的主服务器的存档位置
 - `target`是你镜像服的存档位置
+- `check`是镜像服启动/关闭检测的相关参数（等待超时、检测间隔等），一般无需修改
+- `idle_shutdown`是镜像服闲置自动关闭的相关参数，默认关闭
+    - `enable`是闲置自动关闭的总开关，设定为`true`后镜像服会在长时间无人游玩时自动关闭（需要开启`rcon`）
+    - `idle_timeout`是镜像服无人游玩多久后自动关闭，单位为秒，例如`1800`表示半小时
+    - `notice_advance`是关闭前多久发出提醒，单位为秒，例如`300`表示提前5分钟
+    - `countdown`是关闭前逐秒广播倒计时的秒数，默认为`10`
+    - `check_interval`是距离关闭还很远时的在线人数检测间隔，单位为秒，默认为`300`（即5分钟）
+    - `near_check_interval`是发出提醒后、关闭临近时的检测间隔，单位为秒，默认为`10`
 
 ## 命令列表
 
@@ -63,3 +75,7 @@
 !!msr init - 初始化镜像服务器（仅MCDR类服务器可用）
 !!msr status - 查看镜像服务器状态
 ```
+
+执行`!!msr start`后，插件会在镜像服务器启动完成时广播提示；执行`!!msr stop`后，则会在镜像服务器彻底关闭后向发起指令的玩家发送提示。
+
+开启`idle_shutdown`后，镜像服闲置超过`idle_timeout`会被自动关闭：提前`notice_advance`广播一次提醒，最后`countdown`秒逐秒广播倒计时，彻底关闭后再广播一次。在线人数的检测间隔是自适应的：距离关闭还很远时按`check_interval`粗查，发出提醒后按`near_check_interval`密查，倒数期间每秒确认一次；若倒数期间有玩家加入镜像服，本次倒计时会中止，并向主服务器与镜像服务器各广播一次提示，镜像服继续运行，等到再次闲置才会重新开始计时。

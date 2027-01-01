@@ -1,0 +1,12 @@
+* text=auto eol=lf
+*.py text eol=lf
+*.json text eol=lf
+*.toml text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.mcdr binary
+*.zip binary
+*.jar binary
+*.png binary
