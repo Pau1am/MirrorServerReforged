@@ -37,7 +37,7 @@ if sys.platform == "win32":
 else:
     MCDR_Command = "python3 -m mcdreforged"
 
-PLUGIN_VERSION = "1.1.0"
+PLUGIN_VERSION = "1.0.8+fork.1"
 
 DEFAULT_RCON_OPTIONS = {
     "enable": False,

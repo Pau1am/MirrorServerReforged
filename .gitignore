@@ -1,6 +1,7 @@
 mirror_server_reforged.mcdr
 *.mcdr
+dist/
 temp/
 
 # LLM generated test files. To prevent adding into plugin along with PR, ignore them
-test/   
+test/
