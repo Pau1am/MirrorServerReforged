@@ -1,6 +1,7 @@
 import datetime
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -12,10 +13,11 @@ from enum import Enum, auto
 from mcdreforged.api.command import Literal
 from mcdreforged.api.decorator import new_thread
 from mcdreforged.api.rcon import RconConnection
-from mcdreforged.api.rtext import RColor, RText, RTextList
+from mcdreforged.api.rtext import RAction, RColor, RText, RTextList
 from mcdreforged.mcdr_server import ServerInterface
 
 from .utils import (
+    ExpandLaunchPlaceholders,
     FindServerProperties,
     GetLogDirectories,
     GetNewestLogMtime,
@@ -31,13 +33,9 @@ from .utils import (
 )
 
 platform = sys.platform
+MCDR_Command = "{mcdreforged}"
 
-if sys.platform == "win32":
-    MCDR_Command = "python -m mcdreforged"
-else:
-    MCDR_Command = "python3 -m mcdreforged"
-
-PLUGIN_VERSION = "1.0.8+fork.1"
+PLUGIN_VERSION = "1.0.8+fork.2"
 
 DEFAULT_RCON_OPTIONS = {
     "enable": False,
@@ -45,6 +43,14 @@ DEFAULT_RCON_OPTIONS = {
     "port": 25575,
     "password": "password",
 }
+
+DEFAULT_NOTIFY_OPTIONS = {
+    "sound": "minecraft:entity.experience_orb.pickup",
+    "actionbar": True,
+    "transfer_command": "",
+}
+
+SOUND_ID_PATTERN = re.compile(r"^[a-z0-9_.-]+(?::[a-z0-9_./-]+)?$")
 
 DEFAULT_CHECK_OPTIONS = {
     "start_timeout": 300,
@@ -74,6 +80,7 @@ def BuildDefaultConfig():
         "source": "./server",
         "target": "./Mirror/server",
         "check": dict(DEFAULT_CHECK_OPTIONS),
+        "notify": dict(DEFAULT_NOTIFY_OPTIONS),
         "idle_shutdown": dict(DEFAULT_IDLE_OPTIONS),
     }
 
@@ -133,6 +140,10 @@ class MirrorStopResult(Enum):
 
 def CheckOption(name):
     return config.get("check", {}).get(name, DEFAULT_CHECK_OPTIONS[name])
+
+
+def NotifyOption(name):
+    return config.get("notify", {}).get(name, DEFAULT_NOTIFY_OPTIONS[name])
 
 
 def IdleOption(name):
@@ -247,6 +258,7 @@ def LoadConfig(server=None):
         changed = True
     changed = _MergeSectionDefaults(loaded, "rcon", DEFAULT_RCON_OPTIONS) or changed
     changed = _MergeSectionDefaults(loaded, "check", DEFAULT_CHECK_OPTIONS) or changed
+    changed = _MergeSectionDefaults(loaded, "notify", DEFAULT_NOTIFY_OPTIONS) or changed
     changed = _MergeSectionDefaults(loaded, "idle_shutdown", DEFAULT_IDLE_OPTIONS) or changed
     config = loaded
     if changed:
@@ -258,6 +270,56 @@ def Broadcast(server, message, color=RColor.gold):
     server.broadcast(
         RTextList(RText("[MirrorServerReforged] ", RColor.aqua), RText(message, color))
     )
+
+
+def BuildMirrorReadyMessage():
+    """Build the mirror-ready chat broadcast with an optional clickable transfer button."""
+    message = RTextList(
+        RText("[MirrorServerReforged] ", RColor.aqua),
+        RText("镜像服已启动完成，现在可以转服了！", RColor.gold),
+    )
+    transfer = NotifyOption("transfer_command")
+    transfer_cmd = transfer.strip() if isinstance(transfer, str) else ""
+    if transfer_cmd:
+        if not transfer_cmd.startswith("/"):
+            transfer_cmd = "/" + transfer_cmd
+        message.append(
+            " ",
+            RText("[点击转服]", RColor.green)
+            .h("点击执行 {}".format(transfer_cmd))
+            .c(RAction.run_command, transfer_cmd),
+        )
+    return message
+
+
+def SendMirrorReadyNotice(server):
+    """Notify players that the mirror server is ready via chat, optional actionbar, and sound."""
+    server.broadcast(BuildMirrorReadyMessage())
+    if not server.is_server_running():
+        return
+    if NotifyOption("actionbar"):
+        actionbar = RTextList(
+            RText("[MirrorServerReforged] ", RColor.aqua),
+            RText("镜像服已启动完成，现在可以转服了！", RColor.gold),
+        )
+        server.execute(
+            "execute if entity @a run title @a actionbar {}".format(
+                actionbar.to_json_str()
+            )
+        )
+    sound = NotifyOption("sound")
+    sound_id = sound.strip() if isinstance(sound, str) else ""
+    if sound_id:
+        if SOUND_ID_PATTERN.match(sound_id):
+            server.execute(
+                "execute as @a at @s run playsound {} master @s ~ ~ ~ 1 1".format(
+                    sound_id
+                )
+            )
+        else:
+            server.logger.warning(
+                "忽略无效的提示音配置 notify.sound: {}".format(sound_id)
+            )
 
 
 def MirrorBroadcast(server, message, color=RColor.gold):
@@ -524,7 +586,7 @@ def NotifyMirrorStart(server, process, stop_event=None):
         return
     if result is MirrorStartResult.READY:
         WakeIdleWatcher()
-        Broadcast(server, "镜像服已启动完成，现在可以转服了！")
+        SendMirrorReadyNotice(server)
     elif result is MirrorStartResult.EXITED:
         Broadcast(
             server,
@@ -548,14 +610,15 @@ def NotifyMirrorStart(server, process, stop_event=None):
 
 
 def SpawnMirrorProcess(command, mirror_dir):
+    expanded = ExpandLaunchPlaceholders(command, sys.executable, platform)
     if platform == "win32":
-        resolved = ResolveWindowsCommand(command, mirror_dir)
+        resolved = ResolveWindowsCommand(expanded, mirror_dir)
         return subprocess.Popen(
             resolved,
             cwd=mirror_dir,
             creationflags=subprocess.CREATE_NEW_CONSOLE,
         )
-    return subprocess.Popen(command, cwd=mirror_dir, shell=True)
+    return subprocess.Popen(expanded, cwd=mirror_dir, shell=True)
 
 
 def DidLaunchFailImmediately(process, stop_event=None):

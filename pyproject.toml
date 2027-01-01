@@ -1,6 +1,6 @@
 [project]
 name = "mirror-server-reforged"
-version = "1.0.8+fork.1"
+version = "1.0.8+fork.2"
 description = "Add your description here"
 readme = "README.md"
 requires-python = ">=3.10"

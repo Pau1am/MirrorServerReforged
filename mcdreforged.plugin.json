@@ -1,6 +1,6 @@
 {
   "id": "mirror_server_reforged",
-  "version": "1.0.8+fork.1",
+  "version": "1.0.8+fork.2",
   "name": "MirrorServerReforged",
   "description": {
     "en_us": "Fork of EMUnion/MirrorServerReforged with start/stop notices, idle auto-shutdown, cross-platform/fallback launch commands, status query, and safer world sync.",
