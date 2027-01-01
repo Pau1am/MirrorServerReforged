@@ -33,7 +33,7 @@ This fork keeps configuration compatibility with upstream while maintaining thes
 ## Features
 
 - **Safe World Sync**: On a running main server, `!!msr sync` runs `save-off` and `save-all flush`, waits for `Saved the game` before atomic copy-and-swap, and refuses to sync while the mirror server is running.
-- **Start & Stop Notifications**: `!!msr start` probes Minecraft Server List Ping and RCON until ready, then broadcasts to both in-game chat and the MCDR console; `!!msr stop` waits until the mirror process or RCON closes before replying.
+- **Start & Stop Notifications**: `!!msr start` probes Minecraft Server List Ping and RCON until ready, then broadcasts to both in-game chat and the MCDR console with optional clickable `[点击转服]` button (`notify.transfer_command`), actionbar text (`notify.actionbar`), and sound cue (`notify.sound`); `!!msr stop` waits until the mirror process or RCON closes before replying.
 - **Cross-Platform, Auto-Venv & Fallback Launch Commands**: `command` accepts a string, an ordered fallback list, or a platform map (`win32`/`windows`, `darwin`/`macos`, `linux`, `default`). Supports runtime `{mcdreforged}` and `{python}` placeholders that resolve to the active host MCDR virtual environment without mutating config files on disk. Failed commands fall back automatically, and relative Windows executables resolve against `Mirror/` without calling `os.chdir()`.
 - **Idle Auto-Shutdown**: Optional `idle_shutdown` monitors online player count with coarse-to-fine intervals, broadcasts an advance warning and per-second countdown, and cancels with a dual-server broadcast if a player joins during the countdown.
 - **Live Status & Concurrency Guards**: Implements `!!msr status`, guards `start`/`stop`/`sync` against concurrent calls, and preserves the previous config if `!!msr reload` encounters invalid JSON.
@@ -101,6 +101,11 @@ Default path: `config/MirrorServerReforged.json`
     "save_timeout": 30,
     "log_active_window": 15
   },
+  "notify": {
+    "sound": "minecraft:entity.experience_orb.pickup",
+    "actionbar": true,
+    "transfer_command": ""
+  },
   "idle_shutdown": {
     "enable": false,
     "idle_timeout": 1800,
@@ -132,6 +137,9 @@ Default path: `config/MirrorServerReforged.json`
 | `check.stop_interval` | `1` | Shutdown probe interval (seconds) |
 | `check.save_timeout` | `30` | Maximum wait for `save-all flush` before copying worlds (seconds) |
 | `check.log_active_window` | `15` | Recent log write window considered alive (seconds) |
+| `notify.sound` | `"minecraft:entity.experience_orb.pickup"` | Sound ID played to online players when mirror is ready (empty `""` disables sound) |
+| `notify.actionbar` | `true` | Show an actionbar alert above the hotbar when mirror is ready |
+| `notify.transfer_command` | `""` | Command triggered by the clickable transfer button in chat (e.g. `"/server Mirror"`; empty hides button) |
 | `idle_shutdown.enable` | `false` | Enable automatic shutdown when mirror stays empty |
 | `idle_shutdown.idle_timeout` | `1800` | Empty duration before shutdown (seconds) |
 | `idle_shutdown.notice_advance` | `300` | Advance warning before shutdown (seconds; `0` disables) |

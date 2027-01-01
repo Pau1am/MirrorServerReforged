@@ -33,7 +33,7 @@
 ## 核心功能
 
 - **镜像同步与安全落盘**：`!!msr sync` 在主服运行时先执行 `save-off` 与 `save-all flush`，等待服务端返回 `Saved the game` 确认落盘后再进行原子切换复制；镜像服运行中自动拒绝同步，避免覆盖或 Windows 文件锁报错。
-- **启动与关闭状态通知**：`!!msr start` 通过 Minecraft Server List Ping 与 RCON 端口确认就绪后向全服与控制台广播；`!!msr stop` 确认进程退出或 RCON 断开后再回复彻底关闭。
+- **启动与关闭状态通知**：`!!msr start` 通过 Minecraft Server List Ping 与 RCON 端口确认就绪后向全服与控制台广播，支持可点击 `[点击转服]` 按钮（`notify.transfer_command`）、物品栏上方 ActionBar 浮字（`notify.actionbar`）与提示音（`notify.sound`）；`!!msr stop` 确认进程退出或 RCON 断开后再回复彻底关闭。
 - **跨平台分派、虚拟环境自动探测与回退启动**：`command` 支持单条字符串、候选列表及按平台（`win32`/`windows`、`darwin`/`macos`、`linux`、`default`）分派；内置 `{mcdreforged}` / `{python}` 运行时占位符，自动指向当前宿主 MCDR 所在的虚拟环境而不改写磁盘配置；前一条命令失败时自动回退下一条，Windows 下自动相对 `Mirror/` 解析相对路径，不修改 MCDR 全局工作目录。
 - **闲置超时自动关闭**：开启 `idle_shutdown` 后按「远粗近密」策略监测镜像服在线人数，依次提前提醒、逐秒倒数并在关闭前二次确认；倒数期间有玩家加入时中止倒计时并向主服与镜像服双端广播。
 - **实时状态查询与并发保护**：恢复并实现 `!!msr status` 实时查询同步/启停/在线人数；防止 `!!msr start`、`!!msr stop`、`!!msr sync` 并发重入，配置文件语法错误时 `!!msr reload` 自动保留旧配置。
@@ -101,6 +101,11 @@
     "save_timeout": 30,
     "log_active_window": 15
   },
+  "notify": {
+    "sound": "minecraft:entity.experience_orb.pickup",
+    "actionbar": true,
+    "transfer_command": ""
+  },
   "idle_shutdown": {
     "enable": false,
     "idle_timeout": 1800,
@@ -132,6 +137,9 @@
 | `check.stop_interval` | `1` | 关闭探测间隔秒数 |
 | `check.save_timeout` | `30` | `!!msr sync` 等待主服 `save-all flush` 完成的最大秒数 |
 | `check.log_active_window` | `15` | 判定镜像服日志处于活跃写入的时间窗口（秒） |
+| `notify.sound` | `"minecraft:entity.experience_orb.pickup"` | 镜像服就绪时向在线玩家播放的音效 ID（留空 `""` 关闭提示音） |
+| `notify.actionbar` | `true` | 镜像服就绪时是否在物品栏上方显示 ActionBar 提示 |
+| `notify.transfer_command` | `""` | 镜像服就绪广播末尾 `[点击转服]` 按钮执行的指令（如 `"/server Mirror"`；留空隐藏按钮） |
 | `idle_shutdown.enable` | `false` | 是否启用闲置自动关服（需开启 RCON） |
 | `idle_shutdown.idle_timeout` | `1800` | 连续无人多久后自动关服（秒） |
 | `idle_shutdown.notice_advance` | `300` | 关服前多久发出提前提醒（秒，设 `0` 可关闭提前提醒） |
