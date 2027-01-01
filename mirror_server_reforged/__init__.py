@@ -35,7 +35,7 @@ from .utils import (
 platform = sys.platform
 MCDR_Command = "{mcdreforged}"
 
-PLUGIN_VERSION = "1.0.8+fork.1"
+PLUGIN_VERSION = "1.0.8+fork.2"
 
 DEFAULT_RCON_OPTIONS = {
     "enable": False,
